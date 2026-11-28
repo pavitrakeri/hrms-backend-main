@@ -11,6 +11,7 @@ from app.datamodels.reimbursement_models import (
     ReimbursementApplyResponse, ReimbursementListResponse, ReimbursementDetailResponse
 )
 from datetime import datetime
+from app.utils.entitlements import require_pro_plan
 
 
 def _parse_expense_date(expense_date: str):
@@ -23,7 +24,11 @@ def _parse_expense_date(expense_date: str):
     raise HTTPException(status_code=400, detail="Invalid expense_date format. Use YYYY-MM-DD or DD-MM-YYYY")
 
 
-router = APIRouter(prefix="/reimbursements", tags=["Reimbursements"])
+router = APIRouter(
+    prefix="/reimbursements",
+    tags=["Reimbursements"],
+    dependencies=[Depends(require_pro_plan)],
+)
 
 @router.post("/apply", response_model=ReimbursementApplyResponse)
 async def apply_endpoint(

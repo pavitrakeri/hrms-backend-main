@@ -58,36 +58,46 @@ async def index_all_policies(conn):
     logger.info(f"Indexed {count} policy chunks for RAG.")
     return count
 
-async def search_policies(conn, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
-    """Semantic RAG search over policies with keyword fallback."""
-    query_emb = await get_embedding(query)
+async def search_policies(conn, query: str, top_k: int = 3, plan_tier: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Semantic RAG search over policies with keyword fallback. Pro gets vector RAG; Growth gets keyword search."""
+    if not plan_tier:
+        try:
+            from app.utils.entitlements import get_tenant_plan_context
+            ctx = await get_tenant_plan_context(conn)
+            plan_tier = ctx.plan_tier
+        except Exception:
+            plan_tier = "growth"
+
     results = []
 
-    if query_emb:
-        # Load embeddings from DB
-        rows = await conn.fetch("""
-            SELECT pe.content, pe.embedding, p.title, p.file_url
-            FROM policy_embeddings pe
-            JOIN policies p ON pe.policy_id = p.id
-            WHERE pe.embedding IS NOT NULL
-        """)
-        scored = []
-        for r in rows:
-            try:
-                emb = json.loads(r["embedding"])
-                score = cosine_similarity(query_emb, emb)
-                scored.append({
-                    "title": r["title"],
-                    "content": r["content"],
-                    "file_url": r["file_url"],
-                    "score": score
-                })
-            except Exception:
-                continue
-        scored.sort(key=lambda x: x["score"], reverse=True)
-        results = scored[:top_k]
+    # Vector RAG embeddings search is enabled for Pro plan
+    if plan_tier.lower() == "pro":
+        query_emb = await get_embedding(query)
+        if query_emb:
+            # Load embeddings from DB
+            rows = await conn.fetch("""
+                SELECT pe.content, pe.embedding, p.title, p.file_url
+                FROM policy_embeddings pe
+                JOIN policies p ON pe.policy_id = p.id
+                WHERE pe.embedding IS NOT NULL
+            """)
+            scored = []
+            for r in rows:
+                try:
+                    emb = json.loads(r["embedding"])
+                    score = cosine_similarity(query_emb, emb)
+                    scored.append({
+                        "title": r["title"],
+                        "content": r["content"],
+                        "file_url": r["file_url"],
+                        "score": score
+                    })
+                except Exception:
+                    continue
+            scored.sort(key=lambda x: x["score"], reverse=True)
+            results = scored[:top_k]
 
-    # If no embedding match or embeddings not yet indexed, fallback to ILIKE text search
+    # Keyword fallback (or Growth tier SQL ILIKE search)
     if not results or (results and results[0]["score"] < 0.2):
         fallback_rows = await conn.fetch("""
             SELECT title, description as content, file_url
@@ -96,10 +106,26 @@ async def search_policies(conn, query: str, top_k: int = 3) -> List[Dict[str, An
             LIMIT $2
         """, f"%{query}%", top_k)
         if fallback_rows:
+            def _extract_content(row):
+                try:
+                    if isinstance(row, dict):
+                        return row.get("content") or row.get("description") or ""
+                    return row["content"] if "content" in row and row["content"] is not None else (row["description"] if "description" in row and row["description"] is not None else "")
+                except Exception:
+                    return ""
+
+            def _extract_field(row, key):
+                try:
+                    if isinstance(row, dict):
+                        return row.get(key)
+                    return row[key] if key in row else None
+                except Exception:
+                    return None
+
             results = [{
-                "title": r["title"],
-                "content": r["content"] or "",
-                "file_url": r["file_url"],
+                "title": _extract_field(r, "title") or "",
+                "content": _extract_content(r),
+                "file_url": _extract_field(r, "file_url"),
                 "score": 0.5
             } for r in fallback_rows]
 

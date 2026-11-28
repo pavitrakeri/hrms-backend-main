@@ -426,7 +426,11 @@ class FakeAsyncpgConn:
 
         # Calendar service company_settings
         if "from company_settings" in q:
-            return {"weekend_days": "Saturday,Sunday"}
+            return {
+                "weekend_days": "Saturday,Sunday",
+                "plan_tier": "pro",
+                "subscription_status": "active"
+            }
 
         # Users checks & statutory profile update
         if q.startswith("select id, full_name, email from users"):

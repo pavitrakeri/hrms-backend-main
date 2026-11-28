@@ -2,7 +2,7 @@ import json
 import logging
 import uuid
 from typing import Optional, List, Dict, Any
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from google.genai import types
@@ -15,6 +15,7 @@ from app.ai.dispatcher import dispatch_tool_call
 from app.ai.guardrails import sanitize_user_input
 from app.ai.rag import index_all_policies
 from app.features.leaves import apply_leave_with_upload
+from app.utils.entitlements import get_tenant_plan_context, check_and_increment_ai_quota
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,28 @@ async def ai_chat(req: ChatRequest, user=Depends(get_current_user)):
             VALUES (gen_random_uuid(), $1, 'user', $2)
         """, conversation_id, clean_message)
 
+        # 2b. Entitlement Guard: Check and increment AI quota for Growth plan
+        ctx = await get_tenant_plan_context(conn)
+        allowed, remaining, err_code = await check_and_increment_ai_quota(conn, user["id"], ctx)
+        if not allowed:
+            quota_msg = (
+                f"⚠️ **Monthly AI Limit Reached**\n\n"
+                f"You have utilized all {ctx.ai_monthly_query_quota} free AI queries allocated for this month under the **Growth Plan**.\n\n"
+                f"To unlock unlimited conversational AI queries, deep policy search (RAG), and the automated Indian Statutory Payroll suite, "
+                f"please request an administrator to upgrade to **Pro AI & Payroll**."
+            )
+            await conn.execute("""
+                INSERT INTO ai_messages (id, conversation_id, sender, content)
+                VALUES (gen_random_uuid(), $1, 'assistant', $2)
+            """, conversation_id, quota_msg)
+            return {
+                "conversation_id": conversation_id,
+                "response": quota_msg,
+                "action_card": None,
+                "quota_remaining": 0,
+                "quota_exceeded": True
+            }
+
         # 3. Check if Gemini Client is initialized
         client = get_gemini_client()
         if not client:
@@ -77,7 +100,9 @@ async def ai_chat(req: ChatRequest, user=Depends(get_current_user)):
             return {
                 "conversation_id": conversation_id,
                 "response": fallback_response,
-                "action_card": None
+                "action_card": None,
+                "quota_remaining": remaining,
+                "quota_exceeded": False
             }
 
         # 4. Load recent message history for context
@@ -176,7 +201,37 @@ async def ai_chat(req: ChatRequest, user=Depends(get_current_user)):
         return {
             "conversation_id": conversation_id,
             "response": assistant_text,
-            "action_card": action_card
+            "action_card": action_card,
+            "quota_remaining": remaining,
+            "quota_exceeded": False
+        }
+
+@router.get("/usage")
+async def get_ai_usage(user=Depends(get_current_user)):
+    """Fetch current month AI usage and quota status for the current user."""
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        ctx = await get_tenant_plan_context(conn)
+        if ctx.plan_tier.lower() == "pro":
+            return {
+                "plan_tier": "pro",
+                "used": 0,
+                "quota": 999999,
+                "remaining": 999999,
+                "is_unlimited": True
+            }
+        year_month = datetime.now(timezone.utc).strftime("%Y-%m")
+        count = await conn.fetchval("""
+            SELECT query_count FROM user_monthly_ai_usage
+            WHERE user_id = $1::uuid AND year_month = $2
+        """, user["id"], year_month) or 0
+        remaining = max(0, ctx.ai_monthly_query_quota - count)
+        return {
+            "plan_tier": "growth",
+            "used": count,
+            "quota": ctx.ai_monthly_query_quota,
+            "remaining": remaining,
+            "is_unlimited": False
         }
 
 @router.post("/confirm-action")

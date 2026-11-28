@@ -137,7 +137,9 @@ async def get_company_settings(conn):
     Get the global company configuration.
     """
     row = await conn.fetchrow("""
-        SELECT company_name, office_start_time, office_end_time, weekend_days, currency
+        SELECT company_name, office_start_time, office_end_time, weekend_days, currency,
+               plan_tier, subscription_status, billing_cycle,
+               max_active_projects, ai_monthly_query_quota, doc_storage_quota_mb
         FROM company_settings
         LIMIT 1
     """)
@@ -148,7 +150,13 @@ async def get_company_settings(conn):
             "office_start_time": "09:00:00",
             "office_end_time": "18:00:00",
             "weekend_days": "Saturday,Sunday",
-            "currency": ""
+            "currency": "",
+            "plan_tier": "growth",
+            "subscription_status": "active",
+            "billing_cycle": "monthly",
+            "max_active_projects": 10,
+            "ai_monthly_query_quota": 30,
+            "doc_storage_quota_mb": 50
         }
     
     # Format TIME objects to strings (HH:MM:SS) if they are datetime.time objects
@@ -160,8 +168,25 @@ async def get_company_settings(conn):
         "office_start_time": start_time,
         "office_end_time": end_time,
         "weekend_days": row["weekend_days"],
-        "currency": row["currency"] if row["currency"] != "AED" else ""
+        "currency": row["currency"] if row["currency"] != "AED" else "",
+        "plan_tier": row["plan_tier"] or "growth",
+        "subscription_status": row["subscription_status"] or "active",
+        "billing_cycle": row["billing_cycle"] or "monthly",
+        "max_active_projects": row["max_active_projects"] if row["max_active_projects"] is not None else 10,
+        "ai_monthly_query_quota": row["ai_monthly_query_quota"] if row["ai_monthly_query_quota"] is not None else 30,
+        "doc_storage_quota_mb": row["doc_storage_quota_mb"] if row["doc_storage_quota_mb"] is not None else 50
     }
+
+def _parse_time(t):
+    if isinstance(t, str):
+        for fmt in ("%H:%M:%S", "%H:%M"):
+            try:
+                from datetime import datetime
+                return datetime.strptime(t.strip(), fmt).time()
+            except ValueError:
+                pass
+    return t
+
 
 async def update_company_settings(conn, user: Dict[str, Any], req):
     """
@@ -172,20 +197,43 @@ async def update_company_settings(conn, user: Dict[str, Any], req):
 
     # Check if a row exists
     exists = await conn.fetchval("SELECT 1 FROM company_settings LIMIT 1")
+    target_plan = (req.plan_tier or "").lower().strip() if req.plan_tier else None
+
+    start_time = _parse_time(req.office_start_time)
+    end_time = _parse_time(req.office_end_time)
+
     if not exists:
         await conn.execute("""
-            INSERT INTO company_settings (company_name, office_start_time, office_end_time, weekend_days, currency)
-            VALUES ($1, $2::TIME, $3::TIME, $4, $5)
-        """, req.company_name, req.office_start_time, req.office_end_time, req.weekend_days, req.currency)
+            INSERT INTO company_settings (
+                company_name, office_start_time, office_end_time, weekend_days, currency,
+                plan_tier, subscription_status
+            )
+            VALUES ($1, $2, $3, $4, $5, COALESCE($6, 'growth'), COALESCE($7, 'active'))
+        """, req.company_name, start_time, end_time, req.weekend_days, req.currency, target_plan, req.subscription_status)
     else:
-        await conn.execute("""
-            UPDATE company_settings SET
-                company_name=$1,
-                office_start_time=$2::TIME,
-                office_end_time=$3::TIME,
-                weekend_days=$4,
-                currency=$5,
-                updated_at=now()
-        """, req.company_name, req.office_start_time, req.office_end_time, req.weekend_days, req.currency)
+        if target_plan:
+            upgraded_expr = "now()" if target_plan == "pro" else "NULL"
+            await conn.execute(f"""
+                UPDATE company_settings SET
+                    company_name=$1,
+                    office_start_time=$2,
+                    office_end_time=$3,
+                    weekend_days=$4,
+                    currency=$5,
+                    plan_tier=$6,
+                    subscription_status=COALESCE($7, subscription_status),
+                    upgraded_at={upgraded_expr},
+                    updated_at=now()
+            """, req.company_name, start_time, end_time, req.weekend_days, req.currency, target_plan, req.subscription_status)
+        else:
+            await conn.execute("""
+                UPDATE company_settings SET
+                    company_name=$1,
+                    office_start_time=$2,
+                    office_end_time=$3,
+                    weekend_days=$4,
+                    currency=$5,
+                    updated_at=now()
+            """, req.company_name, start_time, end_time, req.weekend_days, req.currency)
 
     return {"status": "success", "message": "Company settings updated successfully"}

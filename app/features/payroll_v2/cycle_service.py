@@ -1212,10 +1212,10 @@ async def mark_cycle_disbursed(
             )
             VALUES (
                 $1::uuid, $2, 'Corporate Bank', 'NEFT_RTGS',
-                $3, $4, 'PROCESSED', now(), now()
+                $3, $4, 'SUBMITTED_TO_BANK', now(), now()
             )
             ON CONFLICT (batch_reference) DO UPDATE
-            SET status = 'PROCESSED', updated_at = now();
+            SET status = 'SUBMITTED_TO_BANK', updated_at = now();
             """,
             cid,
             req.bank_batch_reference.strip(),
