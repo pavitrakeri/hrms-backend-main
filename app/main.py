@@ -80,6 +80,7 @@ from app.api import reimbursement_routes
 from app.api import projects_routes
 from app.api import payroll_v2_routes
 from app.ai import routes as ai_routes
+from app.features.super_admin import router as super_admin_router
 
 
 app = FastAPI(title="HRMS API")
@@ -163,6 +164,7 @@ app.include_router(reimbursement_routes.router)
 app.include_router(projects_routes.router)
 app.include_router(payroll_v2_routes.router)
 app.include_router(ai_routes.router)
+app.include_router(super_admin_router)
 
 @app.get("/health", tags=["Health"])
 async def health_check():

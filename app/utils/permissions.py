@@ -22,9 +22,9 @@ AVAILABLE_PERMISSIONS = [
 def has_permission(user: dict, permission: str) -> bool:
     """
     Check if the user has the required permission.
-    Admin always has full access.
+    Admin and Super-Admin always have full access.
     """
-    if user.get("role") == "admin":
+    if user.get("role") in ("admin", "super_admin"):
         return True
     
     user_permissions = user.get("permissions", [])
