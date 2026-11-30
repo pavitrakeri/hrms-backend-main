@@ -20,6 +20,8 @@ class CompanySettingsRequest(BaseModel):
     office_end_time: str
     weekend_days: str
     currency: str
+    plan_tier: Optional[str] = None
+    subscription_status: Optional[str] = None
 
 class CompanySettingsResponse(BaseModel):
     company_name: str
@@ -27,3 +29,9 @@ class CompanySettingsResponse(BaseModel):
     office_end_time: str
     weekend_days: str
     currency: str
+    plan_tier: Optional[str] = "growth"
+    subscription_status: Optional[str] = "active"
+    billing_cycle: Optional[str] = "monthly"
+    max_active_projects: Optional[int] = 10
+    ai_monthly_query_quota: Optional[int] = 30
+    doc_storage_quota_mb: Optional[int] = 50

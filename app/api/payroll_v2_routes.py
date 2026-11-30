@@ -74,8 +74,13 @@ from app.features.payroll_v2.rbac import (
     require_payroll_roles,
     require_self_or_roles,
 )
+from app.utils.entitlements import require_pro_plan
 
-router = APIRouter(prefix="/api/v2/payroll", tags=["Payroll V2 (India Statutory)"])
+router = APIRouter(
+    prefix="/api/v2/payroll",
+    tags=["Payroll V2 (India Statutory)"],
+    dependencies=[Depends(require_pro_plan)],
+)
 
 
 # ---------------------------------------------------------------------------

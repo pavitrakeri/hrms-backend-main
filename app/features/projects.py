@@ -1,6 +1,7 @@
 from fastapi import HTTPException
 from typing import Optional, List
 from datetime import date
+from app.utils.entitlements import get_tenant_plan_context, check_active_project_quota
 
 
 async def _get_user_role(conn, user_id: str) -> str:
@@ -114,6 +115,10 @@ _PROJECT_SELECT = """
 
 async def create_project(conn, user, req):
     _validate_dates(req.start_date, req.deadline)
+
+    # Entitlement guard: check active project quota for Growth plan
+    ctx = await get_tenant_plan_context(conn)
+    await check_active_project_quota(conn, ctx)
 
     dept_id = req.department_id
     if not dept_id:
