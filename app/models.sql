@@ -1072,3 +1072,88 @@ INSERT INTO pt_state_slabs (state_code, state_name, min_monthly_gross, max_month
 VALUES 
     ('DL', 'Delhi', 0, NULL, 0, NULL)
 ON CONFLICT DO NOTHING;
+
+-- ==============================================================================
+-- TICKETS MODULE (Suggestions & Complaints) — mirrors migrations/019_tickets_module.sql
+-- ==============================================================================
+CREATE SEQUENCE IF NOT EXISTS ticket_number_seq START 1;
+
+CREATE TABLE IF NOT EXISTS tickets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_number TEXT UNIQUE NOT NULL,
+    created_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
+    ticket_type VARCHAR(20) NOT NULL CHECK (ticket_type IN ('suggestion', 'complaint')),
+    category VARCHAR(40) NOT NULL CHECK (category IN (
+        'workplace',
+        'policy',
+        'payroll',
+        'attendance',
+        'manager_conduct',
+        'it_facilities',
+        'safety_harassment',
+        'process_improvement',
+        'other'
+    )),
+    priority VARCHAR(15) NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
+    subject VARCHAR(200) NOT NULL,
+    description TEXT NOT NULL,
+    is_anonymous BOOLEAN NOT NULL DEFAULT false,
+    status VARCHAR(25) NOT NULL DEFAULT 'open' CHECK (status IN (
+        'open',
+        'in_progress',
+        'awaiting_info',
+        'resolved',
+        'rejected',
+        'closed'
+    )),
+    assigned_to UUID REFERENCES users(id) ON DELETE SET NULL,
+    resolution_summary TEXT,
+    resolved_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
+    reopened_count INTEGER NOT NULL DEFAULT 0 CHECK (reopened_count >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ticket_comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    author_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    is_internal BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ticket_attachments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    comment_id UUID REFERENCES ticket_comments(id) ON DELETE CASCADE,
+    uploaded_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    file_url TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    mime_type VARCHAR(100),
+    file_size_bytes BIGINT NOT NULL DEFAULT 0 CHECK (file_size_bytes >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ticket_status_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    action VARCHAR(40) NOT NULL CHECK (action IN (
+        'created',
+        'status_changed',
+        'assigned',
+        'priority_changed',
+        'reopened',
+        'comment_added',
+        'attachment_added'
+    )),
+    from_value TEXT,
+    to_value TEXT,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

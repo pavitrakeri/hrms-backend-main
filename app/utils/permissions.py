@@ -8,6 +8,7 @@ MANAGE_LEAVES = "manage_leaves"
 MANAGE_PAYROLL = "manage_payroll"
 MANAGE_POLICIES = "manage_policies"
 MANAGE_RECRUITMENT = "manage_recruitment"
+MANAGE_TICKETS = "manage_tickets"
 
 AVAILABLE_PERMISSIONS = [
     MANAGE_EMPLOYEES,
@@ -16,7 +17,8 @@ AVAILABLE_PERMISSIONS = [
     MANAGE_LEAVES,
     MANAGE_PAYROLL,
     MANAGE_POLICIES,
-    MANAGE_RECRUITMENT
+    MANAGE_RECRUITMENT,
+    MANAGE_TICKETS,
 ]
 
 def has_permission(user: dict, permission: str) -> bool:
