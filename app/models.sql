@@ -1157,3 +1157,16 @@ CREATE TABLE IF NOT EXISTS ticket_status_history (
     note TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ==============================================================================
+-- KUDOS MODULE (Peer Recognition) — mirrors migrations/020_kudos_module.sql
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS kudos (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message TEXT NOT NULL CHECK (char_length(btrim(message)) >= 3),
+    value_tag VARCHAR(50) NOT NULL DEFAULT 'Appreciation',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_kudos_not_self CHECK (sender_id <> recipient_id)
+);
