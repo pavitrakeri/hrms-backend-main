@@ -81,6 +81,7 @@ from app.api import projects_routes
 from app.api import payroll_v2_routes
 from app.api import tickets_routes
 from app.api import kudos_routes
+from app.api import suggestions_routes
 from app.ai import routes as ai_routes
 
 
@@ -166,6 +167,7 @@ app.include_router(projects_routes.router)
 app.include_router(payroll_v2_routes.router)
 app.include_router(tickets_routes.router)
 app.include_router(kudos_routes.router)
+app.include_router(suggestions_routes.router)
 app.include_router(ai_routes.router)
 
 @app.get("/health", tags=["Health"])
