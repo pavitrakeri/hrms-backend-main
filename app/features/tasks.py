@@ -4,12 +4,18 @@ from app.features.projects import _get_user_role, _is_admin_or_hr, _is_project_o
 from app.features.notifications import create_db_notification
 
 VALID_STATUSES = ("todo", "in_progress", "done")
+TASK_ASSIGNER_ROLES = ("admin", "hr", "manager", "line_manager")
+
+
+def _is_task_assigner(role: str) -> bool:
+    normalized = "_".join((role or "").lower().strip().split())
+    return normalized in TASK_ASSIGNER_ROLES
 
 
 def _format_task_row(row) -> dict:
     return {
         "id": str(row["id"]),
-        "project_id": str(row["project_id"]),
+        "project_id": str(row["project_id"]) if row.get("project_id") else None,
         "project_name": row.get("project_name"),
         "title": row["title"],
         "description": row["description"],
@@ -42,7 +48,7 @@ async def _get_task_with_context(conn, task_id: str):
             cu.email AS creator_email,
             cu.full_name AS creator_name
         FROM tasks t
-        JOIN projects p ON p.id = t.project_id
+        LEFT JOIN projects p ON p.id = t.project_id
         JOIN users cu ON cu.id = t.created_by
         LEFT JOIN users au ON au.id = t.assignee_id
         WHERE t.id = $1
@@ -50,15 +56,28 @@ async def _get_task_with_context(conn, task_id: str):
     return row
 
 
+async def _can_view_task(conn, user, task_row) -> bool:
+    role = await _get_user_role(conn, user["id"])
+    if _is_admin_or_hr(role):
+        return True
+    if str(task_row["created_by"]) == str(user["id"]):
+        return True
+    if task_row.get("assignee_id") and str(task_row["assignee_id"]) == str(user["id"]):
+        return True
+    if task_row.get("project_id"):
+        return await _can_view_project(conn, user, str(task_row["project_id"]))
+    return False
+
+
 async def _can_edit_task(conn, user, task_row) -> bool:
     role = await _get_user_role(conn, user["id"])
     if _is_admin_or_hr(role):
         return True
-    if str(task_row["created_by"]) == user["id"]:
+    if str(task_row["created_by"]) == str(user["id"]):
         return True
-    if task_row.get("assignee_id") and str(task_row["assignee_id"]) == user["id"]:
+    if task_row.get("assignee_id") and str(task_row["assignee_id"]) == str(user["id"]):
         return True
-    if await _is_project_owner(conn, str(task_row["project_id"]), user["id"]):
+    if task_row.get("project_id") and await _is_project_owner(conn, str(task_row["project_id"]), user["id"]):
         return True
     return False
 
@@ -67,14 +86,14 @@ async def _can_delete_task(conn, user, task_row) -> bool:
     role = await _get_user_role(conn, user["id"])
     if _is_admin_or_hr(role):
         return True
-    if str(task_row["created_by"]) == user["id"]:
+    if str(task_row["created_by"]) == str(user["id"]):
         return True
-    if await _is_project_owner(conn, str(task_row["project_id"]), user["id"]):
+    if task_row.get("project_id") and await _is_project_owner(conn, str(task_row["project_id"]), user["id"]):
         return True
     return False
 
 
-async def _notify_assignee(conn, bg: Optional[BackgroundTasks], assignee_id: str, task_id: str, project_id: str):
+async def _notify_assignee(conn, bg: Optional[BackgroundTasks], assignee_id: str, task_id: str, project_id: Optional[str]):
     if not assignee_id:
         return
     await create_db_notification(
@@ -85,6 +104,39 @@ async def _notify_assignee(conn, bg: Optional[BackgroundTasks], assignee_id: str
     )
 
 
+async def list_assignees(conn, user):
+    role = await _get_user_role(conn, user["id"])
+    can_assign = _is_task_assigner(role)
+    if can_assign:
+        rows = await conn.fetch("""
+            SELECT u.id, u.full_name, u.email, r.name AS role, u.designation
+            FROM users u
+            LEFT JOIN roles r ON r.id = u.role_id
+            WHERE u.is_active = true
+            ORDER BY COALESCE(u.full_name, u.email) ASC
+        """)
+    else:
+        rows = await conn.fetch("""
+            SELECT u.id, u.full_name, u.email, r.name AS role, u.designation
+            FROM users u
+            LEFT JOIN roles r ON r.id = u.role_id
+            WHERE u.id = $1 AND u.is_active = true
+        """, user["id"])
+    return {
+        "can_assign_others": can_assign,
+        "assignees": [
+            {
+                "id": str(r["id"]),
+                "full_name": r.get("full_name"),
+                "email": r["email"],
+                "role": r.get("role"),
+                "designation": r.get("designation"),
+            }
+            for r in rows
+        ],
+    }
+
+
 async def _ensure_project_active(conn, project_id: str):
     status = await conn.fetchval("SELECT status FROM projects WHERE id = $1", project_id)
     if not status:
@@ -93,16 +145,26 @@ async def _ensure_project_active(conn, project_id: str):
         raise HTTPException(status_code=400, detail="Cannot modify tasks on an archived project")
 
 
-async def create_task(conn, user, project_id: str, req, bg: Optional[BackgroundTasks] = None):
-    await _ensure_project_active(conn, project_id)
-    if not await _can_view_project(conn, user, project_id):
-        raise HTTPException(status_code=403, detail="Not allowed to create tasks for this project")
+async def create_task(conn, user, project_id: Optional[str], req, bg: Optional[BackgroundTasks] = None):
+    resolved_project_id = project_id or getattr(req, "project_id", None) or None
+    if resolved_project_id:
+        await _ensure_project_active(conn, resolved_project_id)
+        if not await _can_view_project(conn, user, resolved_project_id):
+            raise HTTPException(status_code=403, detail="Not allowed to create tasks for this project")
 
     status = req.status or "todo"
     if status not in VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Use one of: {VALID_STATUSES}")
 
-    assignee_id = req.assignee_id or user["id"]
+    assignee_id = str(req.assignee_id) if req.assignee_id else str(user["id"])
+
+    if assignee_id != str(user["id"]):
+        role = await _get_user_role(conn, user["id"])
+        if not _is_task_assigner(role):
+            raise HTTPException(
+                status_code=403,
+                detail="Only Admin, HR, or Manager roles can assign tasks to other employees.",
+            )
 
     assignee = await conn.fetchrow(
         "SELECT id FROM users WHERE id = $1 AND is_active = true", assignee_id
@@ -116,12 +178,12 @@ async def create_task(conn, user, project_id: str, req, bg: Optional[BackgroundT
         )
         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id
-    """, project_id, req.title, req.description, assignee_id, user["id"], req.start_date, req.due_date, status)
+    """, resolved_project_id, req.title, req.description, assignee_id, user["id"], req.start_date, req.due_date, status)
 
     task_id = str(row["id"])
 
-    if assignee_id != user["id"]:
-        await _notify_assignee(conn, bg, assignee_id, task_id, project_id)
+    if assignee_id != str(user["id"]):
+        await _notify_assignee(conn, bg, assignee_id, task_id, resolved_project_id)
 
     return {
         "status": "success",
@@ -169,11 +231,20 @@ async def list_project_tasks(conn, user, project_id: str, status: Optional[str] 
     return {"tasks": [_format_task_row(r) for r in rows]}
 
 
-async def get_my_tasks(conn, user, status: Optional[str] = None):
+async def get_my_tasks(conn, user, status: Optional[str] = None, scope: str = "mine"):
     if status and status not in VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Use one of: {VALID_STATUSES}")
 
-    query = """
+    scope_val = (scope or "mine").lower().strip()
+    if scope_val == "delegated":
+        role = await _get_user_role(conn, user["id"])
+        if not _is_task_assigner(role):
+            return {"tasks": []}
+        where_clause = "t.created_by = $1 AND t.assignee_id IS DISTINCT FROM $1 AND (p.id IS NULL OR p.status = 'active')"
+    else:
+        where_clause = "t.assignee_id = $1 AND (p.id IS NULL OR p.status = 'active')"
+
+    query = f"""
         SELECT
             t.id, t.project_id, t.title, t.description, t.assignee_id,
             t.created_by, t.start_date, t.due_date, t.status,
@@ -185,10 +256,10 @@ async def get_my_tasks(conn, user, status: Optional[str] = None):
             cu.email AS creator_email,
             cu.full_name AS creator_name
         FROM tasks t
-        JOIN projects p ON p.id = t.project_id
+        LEFT JOIN projects p ON p.id = t.project_id
         JOIN users cu ON cu.id = t.created_by
         LEFT JOIN users au ON au.id = t.assignee_id
-        WHERE t.assignee_id = $1 AND p.status = 'active'
+        WHERE {where_clause}
     """
     params = [user["id"]]
 
@@ -206,7 +277,7 @@ async def get_task(conn, user, task_id: str):
     row = await _get_task_with_context(conn, task_id)
     if not row:
         raise HTTPException(status_code=404, detail="Task not found")
-    if not await _can_view_project(conn, user, str(row["project_id"])):
+    if not await _can_view_task(conn, user, row):
         raise HTTPException(status_code=403, detail="Not allowed to view this task")
     return {"task": _format_task_row(row)}
 
@@ -225,8 +296,16 @@ async def update_task(conn, user, task_id: str, req, bg: Optional[BackgroundTask
     old_assignee = str(row["assignee_id"]) if row.get("assignee_id") else None
 
     if req.assignee_id is not None:
+        target_assignee = str(req.assignee_id)
+        if target_assignee != old_assignee and target_assignee != str(user["id"]):
+            role = await _get_user_role(conn, user["id"])
+            if not _is_task_assigner(role):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Only Admin, HR, or Manager roles can assign tasks to other employees.",
+                )
         assignee = await conn.fetchrow(
-            "SELECT id FROM users WHERE id = $1 AND is_active = true", req.assignee_id
+            "SELECT id FROM users WHERE id = $1 AND is_active = true", target_assignee
         )
         if not assignee:
             raise HTTPException(status_code=400, detail="Assignee not found")
@@ -259,9 +338,15 @@ async def update_task(conn, user, task_id: str, req, bg: Optional[BackgroundTask
         *values,
     )
 
-    new_assignee = req.assignee_id if req.assignee_id is not None else old_assignee
+    new_assignee = str(req.assignee_id) if req.assignee_id is not None else old_assignee
     if req.assignee_id is not None and new_assignee != old_assignee and new_assignee:
-        await _notify_assignee(conn, bg, new_assignee, task_id, str(row["project_id"]))
+        await _notify_assignee(
+            conn,
+            bg,
+            new_assignee,
+            task_id,
+            str(row["project_id"]) if row.get("project_id") else None,
+        )
 
     return await get_task(conn, user, task_id)
 

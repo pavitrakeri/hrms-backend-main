@@ -15,6 +15,7 @@ from app.datamodels.project_models import (
     TaskCreateResponse,
     TaskListResponse,
     TaskDetailResponse,
+    TaskAssigneeListResponse,
 )
 from app.features import projects as projects_service
 from app.features import tasks as tasks_service
@@ -94,14 +95,33 @@ async def list_project_tasks(
         return await tasks_service.list_project_tasks(conn, user, project_id, status)
 
 
-@router.get("/tasks/my", response_model=TaskListResponse)
-async def get_my_tasks(
-    status: Optional[str] = Query(None),
+@router.post("/tasks", response_model=TaskCreateResponse)
+async def create_standalone_task(
+    req: TaskCreateRequest,
+    bg: BackgroundTasks,
     user=Depends(get_current_user),
 ):
     db_pool = get_db_pool()
     async with db_pool.acquire() as conn:
-        return await tasks_service.get_my_tasks(conn, user, status)
+        return await tasks_service.create_task(conn, user, req.project_id, req, bg)
+
+
+@router.get("/tasks/assignees", response_model=TaskAssigneeListResponse)
+async def list_task_assignees(user=Depends(get_current_user)):
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        return await tasks_service.list_assignees(conn, user)
+
+
+@router.get("/tasks/my", response_model=TaskListResponse)
+async def get_my_tasks(
+    status: Optional[str] = Query(None),
+    scope: str = Query("mine"),
+    user=Depends(get_current_user),
+):
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        return await tasks_service.get_my_tasks(conn, user, status, scope)
 
 
 @router.get("/tasks/{task_id}", response_model=TaskDetailResponse)

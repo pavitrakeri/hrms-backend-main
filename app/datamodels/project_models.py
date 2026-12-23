@@ -64,6 +64,7 @@ class ProjectCreateResponse(BaseModel):
 class TaskCreateRequest(BaseModel):
     title: str
     description: Optional[str] = None
+    project_id: Optional[str] = None
     assignee_id: Optional[str] = None
     start_date: Optional[date] = None
     due_date: Optional[date] = None
@@ -83,9 +84,22 @@ class TaskStatusUpdateRequest(BaseModel):
     status: str
 
 
+class TaskAssigneeOption(BaseModel):
+    id: str
+    full_name: Optional[str] = None
+    email: str
+    role: Optional[str] = None
+    designation: Optional[str] = None
+
+
+class TaskAssigneeListResponse(BaseModel):
+    can_assign_others: bool
+    assignees: List[TaskAssigneeOption]
+
+
 class TaskRow(BaseModel):
     id: str
-    project_id: str
+    project_id: Optional[str] = None
     project_name: Optional[str] = None
     title: str
     description: Optional[str] = None

@@ -42,7 +42,7 @@ async def dispatch_tool_call(conn, tool_name: str, args: Dict[str, Any], user: D
                 rows = await conn.fetch("""
                     SELECT t.id, t.title, t.status, t.due_date, p.name as project_name
                     FROM tasks t
-                    JOIN projects p ON t.project_id = p.id
+                    LEFT JOIN projects p ON t.project_id = p.id
                     WHERE t.assignee_id=$1 AND t.status=$2
                     ORDER BY t.due_date ASC NULLS LAST
                 """, user["id"], status)
@@ -50,7 +50,7 @@ async def dispatch_tool_call(conn, tool_name: str, args: Dict[str, Any], user: D
                 rows = await conn.fetch("""
                     SELECT t.id, t.title, t.status, t.due_date, p.name as project_name
                     FROM tasks t
-                    JOIN projects p ON t.project_id = p.id
+                    LEFT JOIN projects p ON t.project_id = p.id
                     WHERE t.assignee_id=$1
                     ORDER BY t.due_date ASC NULLS LAST
                 """, user["id"])
