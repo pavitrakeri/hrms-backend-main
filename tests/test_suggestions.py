@@ -98,3 +98,33 @@ def test_status_update_requires_hr_or_admin():
             json={"status": "implemented"},
         )
         assert resp.status_code == 403
+
+
+def test_employee_list_filters_to_own_suggestions_only():
+    emp_token = _make_token("employee")
+    hr_token = _make_token("hr")
+
+    emp_conn = MagicMock()
+    emp_conn.fetch = AsyncMock(return_value=[])
+    hr_conn = MagicMock()
+    hr_conn.fetch = AsyncMock(return_value=[])
+
+    with (
+        patch("app.features.auth.get_db_pool", return_value=_auth_pool("employee")),
+        patch("app.api.suggestions_routes.get_db_pool", return_value=_fake_pool(emp_conn)),
+    ):
+        client = TestClient(app)
+        resp = client.get("/suggestions", headers={"Authorization": f"Bearer {emp_token}"})
+        assert resp.status_code == 200
+        sql_emp = emp_conn.fetch.call_args[0][0]
+        assert "s.author_id = $1::uuid" in sql_emp
+
+    with (
+        patch("app.features.auth.get_db_pool", return_value=_auth_pool("hr")),
+        patch("app.api.suggestions_routes.get_db_pool", return_value=_fake_pool(hr_conn)),
+    ):
+        client = TestClient(app)
+        resp = client.get("/suggestions", headers={"Authorization": f"Bearer {hr_token}"})
+        assert resp.status_code == 200
+        sql_hr = hr_conn.fetch.call_args[0][0]
+        assert "s.author_id = $1::uuid" not in sql_hr

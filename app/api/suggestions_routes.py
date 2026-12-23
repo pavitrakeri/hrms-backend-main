@@ -57,9 +57,12 @@ async def list_suggestions(
     category: Optional[str] = Query(default=None),
     user: dict = Depends(get_current_user),
 ):
-    """List all suggestions, masking authors on anonymous posts."""
+    """List suggestions: HR/Admin see all; other employees only see their own."""
     clauses = ["1=1"]
     params: list = [user["id"]]
+
+    if not _is_reviewer(user):
+        clauses.append("s.author_id = $1::uuid")
 
     if status and status.strip().lower() in ALLOWED_STATUSES:
         params.append(status.strip().lower())
@@ -131,11 +134,13 @@ async def toggle_suggestion_upvote(
     """Toggle the current user's upvote on a suggestion."""
     pool = get_db_pool()
     async with pool.acquire() as conn:
-        exists = await conn.fetchval(
-            "SELECT 1 FROM suggestions WHERE id = $1::uuid", suggestion_id
+        row = await conn.fetchrow(
+            "SELECT author_id FROM suggestions WHERE id = $1::uuid", suggestion_id
         )
-        if not exists:
+        if not row:
             raise HTTPException(status_code=404, detail="Suggestion not found.")
+        if not _is_reviewer(user) and str(row["author_id"] or "") != str(user["id"]):
+            raise HTTPException(status_code=403, detail="Not permitted to upvote another user's private suggestion.")
 
         already = await conn.fetchval(
             "SELECT 1 FROM suggestion_upvotes WHERE suggestion_id = $1::uuid AND user_id = $2::uuid",
