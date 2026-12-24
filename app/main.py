@@ -39,7 +39,7 @@ from app.features.resignations import (apply_resignation, approve_resignation, r
                                         get_my_resignations, get_my_resignation_approvals)
 
 from app.datamodels.employee_models import AddEmployeeRequest, AddEmployeeResponse, EmployeeListResponse, UpdateEmployeeRequest
-from app.features.employees import add_employee, list_employees, get_employee_details, update_employee
+from app.features.employees import add_employee, list_employees, get_employee_details, update_employee, get_org_chart
 
 from app.datamodels.policy_models import PolicyListResponse, PolicyAcknowledgeResponse, PolicyUploadResponse
 from app.features.policies import get_my_policies, acknowledge_policy, upload_policy
@@ -689,6 +689,14 @@ async def employees_list(department: str = None, role: str = None, active: bool 
         records = await list_employees(conn, user, department, role, active)
         return {"employees": records}
 
+@app.get("/org-chart", tags=["Employee"])
+async def org_chart_directory(user=Depends(get_current_user)):
+    """Get non-sensitive company directory for the Org Chart (all authenticated users)."""
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        records = await get_org_chart(conn)
+        return {"employees": records}
+
 @app.get("/employees/{employee_id}", tags=["Employee"])
 async def get_employee(employee_id: str, user=Depends(get_current_user)):
     db_pool = get_db_pool()
@@ -979,6 +987,30 @@ async def create_leave_type_api(req: LeaveTypeCreateRequest, user=Depends(get_cu
                 raise HTTPException(status_code=400, detail="Leave type already exists")
             raise HTTPException(status_code=500, detail=str(e))
     return {"status": "success", "message": "Leave type created successfully"}
+
+@app.delete("/settings/leave-types/{leave_type_id}", tags=["Settings"])
+async def delete_leave_type_api(leave_type_id: int, user=Depends(get_current_user)):
+    """
+    Delete a leave type. (Admin/HR only)
+    Rejects deletion if any leave requests already reference this leave type.
+    """
+    if user["role"] not in ("admin", "hr"):
+        raise HTTPException(status_code=403, detail="Only HR or Admin can delete leave types")
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        exists = await conn.fetchval("SELECT 1 FROM leave_types WHERE id = $1", leave_type_id)
+        if not exists:
+            raise HTTPException(status_code=404, detail="Leave type not found")
+        in_use = await conn.fetchval("SELECT COUNT(*) FROM leaves WHERE leave_type_id = $1", leave_type_id)
+        if in_use and in_use > 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete leave type because existing leave requests reference it",
+            )
+        async with conn.transaction():
+            await conn.execute("DELETE FROM leave_balance WHERE leave_type_id = $1", leave_type_id)
+            await conn.execute("DELETE FROM leave_types WHERE id = $1", leave_type_id)
+    return {"status": "success", "message": "Leave type deleted successfully"}
 
 # --- Dashboard Summary Endpoint ---
 

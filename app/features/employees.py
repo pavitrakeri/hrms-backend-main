@@ -241,6 +241,41 @@ async def list_employees(conn, user, department: Optional[str] = None, role: Opt
     ]
 
 
+async def get_org_chart(conn):
+    """
+    Return non-sensitive organisation directory rows for the Org Chart.
+    Accessible to all authenticated employees.
+    """
+    rows = await conn.fetch(
+        """
+        SELECT u.id, u.email, u.full_name, r.name as role,
+               COALESCE(d.name, 'Unassigned') as department,
+               m.email as manager_email,
+               u.designation, u.office_location, u.is_active
+        FROM users u
+        JOIN roles r ON u.role_id = r.id
+        LEFT JOIN departments d ON u.department_id = d.id
+        LEFT JOIN users m ON u.manager_id = m.id
+        WHERE COALESCE(u.is_active, true) = true
+        ORDER BY u.full_name ASC, u.email ASC
+        """
+    )
+    return [
+        {
+            "id": str(r["id"]),
+            "email": r["email"],
+            "full_name": r["full_name"],
+            "role": r["role"],
+            "department": r["department"],
+            "manager_email": r["manager_email"],
+            "designation": r["designation"],
+            "office_location": r["office_location"],
+            "is_active": r["is_active"],
+        }
+        for r in rows
+    ]
+
+
 async def get_employee_details(conn, user, employee_id: str):
     """
     Get detailed information about a specific employee.
