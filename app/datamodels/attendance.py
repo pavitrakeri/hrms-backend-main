@@ -93,3 +93,17 @@ class AttendanceReportResponse(BaseModel):
     summary: AttendanceReportSummary
     records: List[AttendanceReportRow]
     total_count: int
+
+
+class UpdateAttendanceRequest(BaseModel):
+    clock_in_at: Optional[datetime] = None
+    clock_out_at: Optional[datetime] = None
+    clear_clock_out: bool = False
+    location: Optional[str] = None
+    is_regularised: Optional[bool] = None
+
+
+class UpdateAttendanceResponse(BaseModel):
+    status: str
+    message: str
+    record: AttendanceReportRow

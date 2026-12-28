@@ -250,6 +250,168 @@ async def get_attendance_report(
     }
 
 
+async def update_attendance_record(
+    conn,
+    user: Dict[str, Any],
+    attendance_id: str,
+    req: Any,
+) -> Dict[str, Any]:
+    """
+    Allow Admin, HR, or users with manage_attendance permission to edit an
+    existing attendance record from the attendance report.
+    """
+    role = (user.get("role") or "").lower().strip()
+    perms = user.get("permissions") or []
+    if role not in ("admin", "hr") and "manage_attendance" not in perms:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied. Only Admin and HR users can edit attendance records.",
+        )
+
+    try:
+        att_uuid = uuid.UUID(str(attendance_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid attendance ID.")
+
+    has_change = any([
+        req.clock_in_at is not None,
+        req.clock_out_at is not None,
+        bool(req.clear_clock_out),
+        req.location is not None,
+        req.is_regularised is not None,
+    ])
+    if not has_change:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide at least one field to update.",
+        )
+
+    existing = await conn.fetchrow("""
+        SELECT a.id, a.user_id, a.clock_in_at, a.clock_out_at, a.total_seconds,
+               a.location, COALESCE(a.is_regularised, false) as is_regularised, a.created_at
+        FROM attendance a
+        WHERE a.id = $1::uuid
+    """, str(att_uuid))
+
+    if not existing:
+        raise HTTPException(status_code=404, detail="Attendance record not found.")
+
+    effective_cin = req.clock_in_at if req.clock_in_at is not None else existing["clock_in_at"]
+    if effective_cin is None:
+        raise HTTPException(status_code=400, detail="Clock-in time is required.")
+    if effective_cin.tzinfo is None:
+        effective_cin = effective_cin.replace(tzinfo=timezone.utc)
+
+    if req.clear_clock_out:
+        effective_cout = None
+    elif req.clock_out_at is not None:
+        effective_cout = req.clock_out_at
+    else:
+        effective_cout = existing["clock_out_at"]
+
+    if effective_cout is not None:
+        if effective_cout.tzinfo is None:
+            effective_cout = effective_cout.replace(tzinfo=timezone.utc)
+        if effective_cout <= effective_cin:
+            raise HTTPException(
+                status_code=400,
+                detail="Clock-out time must be after clock-in time.",
+            )
+        total_seconds = max(0, int((effective_cout - effective_cin).total_seconds()))
+    else:
+        total_seconds = None
+
+    if req.location is not None:
+        cleaned_loc = req.location.strip()
+        effective_location = cleaned_loc or None
+    else:
+        effective_location = existing["location"]
+
+    times_edited = (
+        req.clock_in_at is not None
+        or req.clock_out_at is not None
+        or bool(req.clear_clock_out)
+    )
+    if req.is_regularised is not None:
+        effective_regularised = bool(req.is_regularised)
+    else:
+        effective_regularised = bool(existing["is_regularised"]) or times_edited
+
+    await conn.execute("""
+        UPDATE attendance
+        SET clock_in_at = $1,
+            clock_out_at = $2,
+            total_seconds = $3,
+            location = $4,
+            is_regularised = $5
+        WHERE id = $6::uuid
+    """,
+        effective_cin,
+        effective_cout,
+        total_seconds,
+        effective_location,
+        effective_regularised,
+        str(att_uuid),
+    )
+
+    updated = await conn.fetchrow("""
+        SELECT a.id, a.user_id, u.full_name as employee_name, u.email as employee_email,
+               u.department_id, d.name as department_name,
+               a.clock_in_at, a.clock_out_at, a.total_seconds, a.location,
+               COALESCE(a.is_regularised, false) as is_regularised, a.created_at
+        FROM attendance a
+        JOIN users u ON a.user_id = u.id
+        LEFT JOIN departments d ON u.department_id = d.id
+        WHERE a.id = $1::uuid
+    """, str(att_uuid))
+
+    # Best-effort notification to the affected employee
+    if str(updated["user_id"]) != str(user.get("id")):
+        try:
+            from app.features.notifications import create_db_notification
+            await create_db_notification(
+                conn,
+                str(updated["user_id"]),
+                "attendance_updated",
+                {
+                    "attendance_id": str(updated["id"]),
+                    "date": updated["clock_in_at"].strftime("%Y-%m-%d") if updated["clock_in_at"] else "",
+                    "message": f"Your attendance record was updated by {user.get('full_name') or user.get('email') or 'HR/Admin'}.",
+                },
+            )
+        except Exception as e:
+            print(f"[update_attendance_record] Notification warning: {e}")
+
+    cid = updated["clock_in_at"]
+    cod = updated["clock_out_at"]
+    date_str = (
+        cid.strftime("%Y-%m-%d")
+        if cid
+        else (updated["created_at"].strftime("%Y-%m-%d") if updated["created_at"] else "—")
+    )
+
+    return {
+        "status": "success",
+        "message": "Attendance record updated successfully.",
+        "record": {
+            "id": str(updated["id"]),
+            "user_id": str(updated["user_id"]),
+            "employee_name": updated["employee_name"] or "Unknown",
+            "employee_email": updated["employee_email"],
+            "department_id": str(updated["department_id"]) if updated["department_id"] else None,
+            "department_name": updated["department_name"] or "General",
+            "date": date_str,
+            "clock_in_at": cid.isoformat() if cid else None,
+            "clock_out_at": cod.isoformat() if cod else None,
+            "total_seconds": updated["total_seconds"] or 0 if cod is not None else None,
+            "location": updated["location"] or "Standard Punch",
+            "is_regularised": bool(updated["is_regularised"]),
+            "status": "completed" if cod is not None else "in_progress",
+            "created_at": updated["created_at"].isoformat() if updated["created_at"] else None,
+        },
+    }
+
+
 # =========================================================================
 # ATTENDANCE REGULARISATION
 # =========================================================================
