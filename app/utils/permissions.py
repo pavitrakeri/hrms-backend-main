@@ -4,6 +4,7 @@ from typing import List
 MANAGE_EMPLOYEES = "manage_employees"
 MANAGE_ROLES = "manage_roles"
 MANAGE_DEPARTMENTS = "manage_departments"
+MANAGE_ATTENDANCE = "manage_attendance"
 MANAGE_LEAVES = "manage_leaves"
 MANAGE_PAYROLL = "manage_payroll"
 MANAGE_POLICIES = "manage_policies"
@@ -14,6 +15,7 @@ AVAILABLE_PERMISSIONS = [
     MANAGE_EMPLOYEES,
     MANAGE_ROLES,
     MANAGE_DEPARTMENTS,
+    MANAGE_ATTENDANCE,
     MANAGE_LEAVES,
     MANAGE_PAYROLL,
     MANAGE_POLICIES,

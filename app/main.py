@@ -17,10 +17,13 @@ from .datamodels.attendance import (
     RegularisationApplyRequest,
     RegularisationActionRequest,
     AttendanceReportResponse,
+    UpdateAttendanceRequest,
+    UpdateAttendanceResponse,
 )
 from .features.attendance import (
     get_latest_attendance,
     get_attendance_report,
+    update_attendance_record,
     apply_attendance_regularisation,
     get_my_regularisations,
     get_all_regularisations,
@@ -81,6 +84,8 @@ from app.api import projects_routes
 from app.api import payroll_v2_routes
 from app.api import tickets_routes
 from app.api import kudos_routes
+from app.api import suggestions_routes
+from app.api import onboarding_routes
 from app.ai import routes as ai_routes
 
 
@@ -166,6 +171,8 @@ app.include_router(projects_routes.router)
 app.include_router(payroll_v2_routes.router)
 app.include_router(tickets_routes.router)
 app.include_router(kudos_routes.router)
+app.include_router(suggestions_routes.router)
+app.include_router(onboarding_routes.router)
 app.include_router(ai_routes.router)
 
 @app.get("/health", tags=["Health"])
@@ -377,6 +384,20 @@ async def attendance_report_endpoint(
             limit=limit,
             offset=offset,
         )
+
+
+@app.put("/attendance/{attendance_id}", response_model=UpdateAttendanceResponse, tags=["Attendance"])
+async def attendance_update_endpoint(
+    attendance_id: str,
+    req: UpdateAttendanceRequest,
+    user=Depends(get_current_user),
+):
+    """
+    Update an attendance record directly from the attendance report (Admin / HR).
+    """
+    db_pool = get_db_pool()
+    async with db_pool.acquire() as conn:
+        return await update_attendance_record(conn, user, attendance_id, req)
 
 
 # =========================================================================
